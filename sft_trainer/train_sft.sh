@@ -30,6 +30,7 @@ wandb_project="sft_default_project_0128"
 lrs=(
     5e-5 
 )
+# The number of elemets in array lrs.
 num_lrs=${#lrs[@]}
 
 epochs=(
@@ -42,6 +43,7 @@ if [ $num_lrs -ne $num_epochs ]; then
     exit 1
 fi
 
+# (seq 0 $((num_lrs - 1))) generates a sequence of numbers from 0 to num_lrs - 1
 for i in $(seq 0 $((num_lrs - 1))); do
     curr_lr=${lrs[$i]}
     curr_epochs=${epochs[$i]}
