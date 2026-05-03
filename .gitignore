@@ -1,3 +1,5 @@
 __pycache__/
 .venv/
 default_project.egg-info/
+wandb/
+.vscode/
