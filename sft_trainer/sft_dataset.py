@@ -156,7 +156,7 @@ def get_dataloaders(
 if __name__ == "__main__":
     tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B")
 
-    dataloaders = get_dataloaders(dataset_name="Asap7772/cog_behav_all_strategies", tokenizer=tokenizer, splits=['train', 'test'])
+    dataloaders = get_dataloaders(dataset_name="Asap7772/cog_behav_all_strategies", tokenizer=tokenizer, splits=['train', 'test'], num_workers=0)
 
     for batch in iter(dataloaders['train']):
         input_ids = batch["input_ids"]
