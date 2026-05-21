@@ -77,14 +77,92 @@ def train(
     gradient_accumulation_steps=1, 
     gradient_clipping=1.0
 ):
-    # TODO(student): implement the SFT optimization loop.
-    # Expected high-level flow:
-    # 1) Forward pass on `input_ids` and compute token-level log-probs.
-    # 2) Mask loss to response tokens only using `is_response_token`.
-    # 3) Backprop, optionally clip gradients, then optimizer/scheduler steps.
-    # 4) Periodically evaluate on `test_dataloader` and log metrics to W&B.
-    # 5) Save checkpoints under `output_dir` when requested.
-    raise NotImplementedError("SFT is not implemented for the student project")
+    print("Starting training loop...")
+    model = model.to(device)
+    optimizer.zero_grad()
+
+    def batch_metrics(batch):
+        outputs = model(input_ids=batch['input_ids'], attention_mask=batch['attention_mask'])
+        logits = outputs.logits[:, :-1, :]
+        labels = batch['input_ids'][:, 1:]
+        mask = (batch['is_response_token'][:, 1:] == 1) & (batch['attention_mask'][:, 1:] == 1)
+
+        log_probs = F.log_softmax(logits, dim=-1)
+        token_log_probs = log_probs.gather(-1, labels.unsqueeze(-1)).squeeze(-1)
+        token_count = mask.sum().clamp_min(1)
+        loss = -(token_log_probs * mask).sum() / token_count
+
+        predictions = logits.argmax(dim=-1)
+        accuracy = ((predictions == labels) & mask).sum().float() / token_count
+        return loss, accuracy
+
+    global_step = 0
+    for epoch in range(num_epochs):
+        print(f"Epoch {epoch+1}/{num_epochs}")
+        model.train()
+        train_loss_total = 0.0
+        train_acc_total = 0.0
+        for step, batch in enumerate(tqdm.tqdm(train_dataloader)):
+            batch = {k: v.to(device) for k, v in batch.items()}
+
+            loss, accuracy = batch_metrics(batch)
+            (loss / gradient_accumulation_steps).backward()
+            train_loss_total += loss.item()
+            train_acc_total += accuracy.item()
+
+            is_update_step = (step + 1) % gradient_accumulation_steps == 0 or (step + 1) == len(train_dataloader)
+            if is_update_step:
+                if gradient_clipping > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), gradient_clipping)
+                optimizer.step()
+                scheduler.step()
+                optimizer.zero_grad()
+
+                wandb.log({
+                    "train/loss": loss.item(),
+                    "train/token_accuracy": accuracy.item(),
+                    "train/learning_rate": scheduler.get_last_lr()[0],
+                    "epoch": epoch + (step + 1) / len(train_dataloader),
+                }, step=global_step)
+                global_step += 1
+
+        avg_train_loss = train_loss_total / len(train_dataloader)
+        avg_train_acc = train_acc_total / len(train_dataloader)
+
+        model.eval()
+        test_loss_total = 0.0
+        test_acc_total = 0.0
+        with torch.no_grad():
+            for batch in tqdm.tqdm(test_dataloader, desc="Evaluating"):
+                batch = {k: v.to(device) for k, v in batch.items()}
+                loss, accuracy = batch_metrics(batch)
+                test_loss_total += loss.item()
+                test_acc_total += accuracy.item()
+
+        avg_test_loss = test_loss_total / len(test_dataloader)
+        avg_test_acc = test_acc_total / len(test_dataloader)
+        print(
+            f"Train loss: {avg_train_loss:.4f}, train token accuracy: {avg_train_acc:.4f}, "
+            f"test loss: {avg_test_loss:.4f}, test token accuracy: {avg_test_acc:.4f}"
+        )
+        wandb.log({
+            # "epoch/train_loss": avg_train_loss,
+            # "epoch/train_token_accuracy": avg_train_acc,
+            "epoch/test_loss": avg_test_loss,
+            "epoch/test_token_accuracy": avg_test_acc,
+        }, step=global_step)
+
+        # if save_model:
+        #     save_checkpoint(
+        #         model=model,
+        #         tokenizer=tokenizer,
+        #         optimizer=optimizer,
+        #         scheduler=scheduler,
+        #         output_dir=os.path.join(output_dir, f"epoch_{epoch + 1}")
+        #     )
+
+    if save_model:
+        save_checkpoint(model=model, tokenizer=tokenizer, optimizer=optimizer, scheduler=scheduler, output_dir=output_dir)
 
 def main():
     parser = argparse.ArgumentParser()
@@ -105,6 +183,7 @@ def main():
     parser.add_argument('--save_model', type=int, default=1)
     parser.add_argument('--gradient_checkpointing', type=int, default=1)
     parser.add_argument('--gradient_clipping', type=float, default=1.0)
+    parser.add_argument('--num_workers', type=int, default=4)
     args = parser.parse_args()
 
     wandb.init(project=args.wandb_project, name=args.wandb_name)
@@ -121,6 +200,8 @@ def main():
         splits=['train', 'test'],
         pin_memory=True,
         gradient_accumulation_steps=args.gradient_accumulation_steps,
+        # TODO: reset num_workers to the 4 (default value).
+        num_workers=args.num_workers,
     )
     train_dataloader, test_dataloader = dataloaders['train'], dataloaders['test']
     # Scheduler steps happen only after an optimizer step, so account for
