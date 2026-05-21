@@ -77,6 +77,13 @@ def train(
     gradient_accumulation_steps=1, 
     gradient_clipping=1.0
 ):
+    # DONE(student): implement the SFT optimization loop.
+    # Expected high-level flow:
+    # 1) Forward pass on `input_ids` and compute token-level log-probs.
+    # 2) Mask loss to response tokens only using `is_response_token`.
+    # 3) Backprop, optionally clip gradients, then optimizer/scheduler steps.
+    # 4) Periodically evaluate on `test_dataloader` and log metrics to W&B.
+    # 5) Save checkpoints under `output_dir` when requested.
     print("Starting training loop...")
     model = model.to(device)
     optimizer.zero_grad()
