@@ -200,7 +200,6 @@ def main():
         splits=['train', 'test'],
         pin_memory=True,
         gradient_accumulation_steps=args.gradient_accumulation_steps,
-        # TODO: reset num_workers to the 4 (default value).
         num_workers=args.num_workers,
     )
     train_dataloader, test_dataloader = dataloaders['train'], dataloaders['test']
