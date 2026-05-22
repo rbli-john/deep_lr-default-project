@@ -68,7 +68,7 @@ def save_checkpoint(model, tokenizer, optimizer, scheduler, output_dir):
         'scheduler': scheduler.state_dict(),
         'optimizer': optimizer.state_dict(),
     }, os.path.join(output_dir, 'train_states.pth'))
-    print(f"Model saved to {output_dir}")
+    print(f"Train_states saved to {output_dir}")
 
 def train(
     model, 
