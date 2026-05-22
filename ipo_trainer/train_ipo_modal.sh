@@ -51,6 +51,7 @@ if [[ $num_lrs -ne $num_epochs || $num_lrs -ne $num_betas || $num_lrs -ne $num_l
     exit 1
 fi
 
+# ${!lrs[@]} expands to all indices/keys of the array lrs, so t iterates over the positions in lrs, such as 0 1 2.
 for i in "${!lrs[@]}"; do
     curr_lr="${lrs[$i]}"
     curr_epochs="${epochs[$i]}"
