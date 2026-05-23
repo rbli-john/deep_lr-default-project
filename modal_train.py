@@ -59,7 +59,7 @@ def _build_secret_list() -> list[modal.Secret]:
 
 base_image = (
     modal.Image.debian_slim(python_version="3.11")
-    .add_local_dir(str(LOCAL_PROJECT_ROOT), remote_path=str(REMOTE_PROJECT_ROOT), copy=True)
+    .add_local_dir(str(LOCAL_PROJECT_ROOT), remote_path=str(REMOTE_PROJECT_ROOT), copy=True, ignore=["*.venv", "*__pycache__", "*wandb", "*data", "*submit_to_gradescope"])
     .run_commands(
         (
             f"cd {shlex.quote(str(REMOTE_PROJECT_ROOT))} && "
