@@ -11,11 +11,19 @@ export WANDB__SERVICE_WAIT=300
 # export WANDB_ENTITY=your_entity
 export HF_DATASETS_CACHE=${HF_DATASETS_CACHE:-$HOME/.cache/huggingface}
 # export HF_TOKEN=your_hf_token  # Required for gated datasets
+# For used in China Mainland
+export HF_ENDPOINT="https://hf-mirror.com"
 
 set -e  # Exit immediately if a command exits with a non-zero status
 
-batch_size=64
-gradient_accumulation_steps=16
+# batch_size=64
+# gradient_accumulation_steps=16
+# Setting for test
+batch_size=1
+gradient_accumulation_steps=1
+test_every_global_step=1
+device="mps"
+# End of setting for test
 gradient_clipping=0.0
 weight_decay=0.01
 warmup_ratio=0.05
@@ -83,7 +91,8 @@ for i in $(seq 0 $((num_lrs - 1))); do
         --loss_type $curr_loss_type \
         --beta $curr_beta \
         --average_logps $average_logps \
-        --device "cpu" \
+        --device $device \
+        --test_every_global_step $test_every_global_step \
     "
 
     echo "Executing command: $command"

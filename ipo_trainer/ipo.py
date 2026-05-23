@@ -87,14 +87,117 @@ def train(
     beta=0.1,
     average_logps=False,
     loss_type='ipo',
+    test_every_global_step=12,
 ):
-    # TODO(student): implement IPO/DPO-style pairwise optimization.
+    # TODO(student): implement IPO-style pairwise optimization.
     # Expected high-level flow:
     # 1) Compute policy log-probs for chosen/rejected responses.
     # 2) Compute frozen-reference log-probs for chosen/rejected responses.
     # 3) Build the pairwise objective (IPO or related variant).
     # 4) Apply gradient accumulation, clipping, logging, and checkpointing.
-    raise NotImplementedError("This function is not implemented")
+    assert loss_type == 'ipo'
+    print("Starting training loop...")
+    print(f"test_every_global_step: {test_every_global_step}, gradient_accumulation_steps: {gradient_accumulation_steps}, device: {device}")
+    model = model.to(device)
+    reference_model = reference_model.to(device)
+    optimizer.zero_grad()
+
+    def get_log_prob_ratio(input_ids, attention_mask, is_response_token) -> torch.Tensor:
+        B, L = input_ids.shape
+        outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+        ref_outputs = reference_model(input_ids=input_ids, attention_mask=attention_mask)
+        logits = outputs.logits[:, :-1, :]
+        ref_logits = ref_outputs.logits[:, :-1, :]
+        labels = input_ids[:, 1:]
+        mask = ((is_response_token[:, 1:] == 1) & (attention_mask[:, 1:] == 1))
+        log_probs = F.log_softmax(logits, dim=-1)
+        ref_log_probs = F.log_softmax(ref_logits, dim=-1)
+        log_probs_for_labels = log_probs.gather(dim=-1, index=labels.unsqueeze(-1)).squeeze(-1)
+        assert log_probs_for_labels.shape == (B, L-1) 
+        ref_log_probs_for_labels = ref_log_probs.gather(dim=-1, index=labels.unsqueeze(-1)).squeeze(-1)
+        assert ref_log_probs_for_labels.shape == (B, L-1) 
+        log_probs_for_labels = (log_probs_for_labels * mask).sum(dim=1)
+        ref_log_probs_for_labels = (ref_log_probs_for_labels * mask).sum(dim=1)
+        assert log_probs_for_labels.shape == (B,)
+        assert ref_log_probs_for_labels.shape == (B,)
+        return log_probs_for_labels - ref_log_probs_for_labels 
+
+    def batch_metrics(batch):
+        input_ids_w = batch['input_ids_w']
+        attention_mask_w = batch['attention_mask_w']
+        is_response_token_w = batch['is_response_token_w']
+        input_ids_l = batch['input_ids_l']
+        attention_mask_l = batch['attention_mask_l']
+        is_response_token_l = batch['is_response_token_l']
+        log_prob_ratio_w = get_log_prob_ratio(input_ids_w, attention_mask_w, is_response_token_w)
+        log_prob_ratio_l = get_log_prob_ratio(input_ids_l, attention_mask_l, is_response_token_l)
+        log_prob_ratio_diff = log_prob_ratio_w - log_prob_ratio_l
+        loss = (log_prob_ratio_diff - 0.5/beta) ** 2
+        return loss.mean(), log_prob_ratio_diff.mean()
+
+    global_step = 0
+    step = 0
+
+    for epoch in range(num_epochs):
+        for step_in_epoch, batch in enumerate(tqdm.tqdm(train_dataloader, desc=f"Train: epoch {epoch+1}/{num_epochs}")):
+            # print(f"Step: {step}")
+            batch = {k: v.to(device) for k, v in batch.items()}            
+            loss, log_prob_ratio_diff = batch_metrics(batch)
+            (loss / gradient_accumulation_steps).backward()
+
+            last_step = (step_in_epoch == len(train_dataloader) - 1 and epoch == num_epochs - 1)
+            is_update_step = ((step + 1) % gradient_accumulation_steps == 0 or last_step)
+            if is_update_step:
+                if gradient_clipping > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), gradient_clipping)
+                optimizer.step()
+                scheduler.step()
+                optimizer.zero_grad()
+
+                wandb.log({
+                    'train_loss': loss.item(),
+                    'train_log_prob_ratio_diff': log_prob_ratio_diff.item(),
+                    'train_reward_diff': log_prob_ratio_diff.item() * beta,
+                    'epoch': epoch + (step_in_epoch+1) / len(train_dataloader)
+                }, step=global_step)
+                print(f'Global step: {global_step}')
+
+                do_test = ((global_step+1) % test_every_global_step == 0 or last_step)
+                if do_test:
+                    print("Evaluating on test set ...")
+                    model.eval()
+                    acc_test_loss = 0.0
+                    acc_test_log_prob_ratio_diff = 0.0
+                    with torch.no_grad():
+                        for test_batch in tqdm.tqdm(test_dataloader, desc="Evaluating on test set"):
+                            test_batch = {k: v.to(device) for k, v in test_batch.items()}
+                            loss, log_prob_ratio_diff = batch_metrics(test_batch)
+                            acc_test_loss += loss.item()
+                            acc_test_log_prob_ratio_diff += log_prob_ratio_diff.item()
+
+                    avg_test_loss = acc_test_loss / len(test_dataloader)
+                    avg_test_log_prob_ratio_diff = acc_test_log_prob_ratio_diff / len(test_dataloader)
+                    wandb.log({
+                        'test_loss': avg_test_loss,
+                        'test_log_prob_ratio_diff': avg_test_log_prob_ratio_diff,
+                        'test_reward_diff': avg_test_log_prob_ratio_diff * beta,
+                    }, step=global_step)
+                    print(f"Global step: {global_step}, Test loss: {avg_test_loss:.4f}, Test log-prob ratio diff: {avg_test_log_prob_ratio_diff:.4f}")
+                    model.train()
+
+                global_step += 1
+            step += 1
+
+    if save_model:
+        save_checkpoint(
+            model=model,
+            tokenizer=tokenizer,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            output_dir=output_dir
+        )
+    
+    print("End training loop.")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -118,6 +221,7 @@ def main():
     parser.add_argument('--beta', type=float, default=0.1)
     parser.add_argument('--average_logps', type=int, default=0)
     parser.add_argument('--loss_type', type=str, default='dpo')
+    parser.add_argument('--test_every_global_step', type=int, default=12)
     args = parser.parse_args()
 
     wandb.init(project=args.wandb_project, name=args.wandb_name)
@@ -163,7 +267,8 @@ def main():
         args.gradient_clipping,
         args.beta,
         args.average_logps,
-        args.loss_type
+        args.loss_type,
+        args.test_every_global_step,
     )
 
 if __name__ == "__main__":
