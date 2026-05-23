@@ -24,7 +24,12 @@ max_prompt_length=512
 max_response_length=1024
 output_dir="checkpoints/dpo_checkpoints/"
 model_name='asingh15/qwen-sft-countdown-defaultproj'
-dataset_name="asingh15/countdown_tasks_3to4-dpo"
+local_dataset="data/countdown_tasks_3to4-dpo"
+if [[ -d "$local_dataset" ]]; then
+    dataset_name="${DATASET_NAME:-$local_dataset}"
+else
+    dataset_name="${DATASET_NAME:-asingh15/countdown_tasks_3to4-dpo}"
+fi
 wandb_project="dpo_default_project_0128"
 average_logps=0
 
@@ -78,6 +83,7 @@ for i in $(seq 0 $((num_lrs - 1))); do
         --loss_type $curr_loss_type \
         --beta $curr_beta \
         --average_logps $average_logps \
+        --device "cpu" \
     "
 
     echo "Executing command: $command"

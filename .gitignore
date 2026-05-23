@@ -4,3 +4,5 @@ default_project.egg-info/
 wandb/
 .vscode/
 submit_to_gradescope/
+.hf_cache/
+data/

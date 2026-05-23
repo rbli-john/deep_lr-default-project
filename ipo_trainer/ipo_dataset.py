@@ -6,6 +6,58 @@ import os
 from transformers import AutoTokenizer
 import torch
 
+
+def _load_dataset_or_raise(dataset_name, split, num_proc):
+    """Load a Hugging Face dataset with a clearer error on cache/network misses."""
+    load_kwargs = {
+        "num_proc": num_proc,
+        "split": split,
+    }
+    hf_token = os.environ.get("HF_TOKEN")
+    if hf_token:
+        load_kwargs["token"] = hf_token
+
+    try:
+        return load_dataset(dataset_name, **load_kwargs)
+    except Exception as exc:
+        first_exc = exc
+        hf_endpoint = os.environ.get("HF_ENDPOINT", "https://huggingface.co")
+
+        if hf_endpoint.rstrip("/") != "https://huggingface.co":
+            try:
+                old_endpoint = os.environ.pop("HF_ENDPOINT", None)
+                try:
+                    return load_dataset(dataset_name, **load_kwargs)
+                finally:
+                    if old_endpoint is not None:
+                        os.environ["HF_ENDPOINT"] = old_endpoint
+            except Exception as retry_exc:
+                exc = retry_exc
+
+        cache_hint = os.environ.get("HF_DATASETS_CACHE") or os.environ.get("HF_HOME")
+        cache_hint = cache_hint or "~/.cache/huggingface"
+        offline_envs = [
+            name
+            for name in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE")
+            if os.environ.get(name)
+        ]
+        offline_hint = (
+            f" Offline mode appears to be enabled via {', '.join(offline_envs)}."
+            if offline_envs
+            else ""
+        )
+        raise RuntimeError(
+            "Failed to load Hugging Face dataset "
+            f"{dataset_name!r} split {split!r} from {hf_endpoint}. "
+            f"The dataset was not available in the local cache ({cache_hint}), "
+            "and the Hub request failed. Check your network/proxy/VPN, set "
+            "HF_ENDPOINT if you use a mirror, or pre-download the dataset into "
+            "the Hugging Face cache before running offline."
+            f"{offline_hint}\nFirst error from {hf_endpoint}: "
+            f"{type(first_exc).__name__}: {first_exc}\n"
+            f"Final error: {type(exc).__name__}: {exc}"
+        ) from exc
+
 def get_map_fn(tokenizer, prompt_key, response_w_key, response_l_key):
     """Build a mapping function that applies chat formatting to all fields."""
     def map_dataset(examples):
@@ -73,7 +125,7 @@ class IPODataset(Dataset):
         self.num_proc = num_proc
         self.split = split
 
-        self.dataset = load_dataset(dataset_name, num_proc=self.num_proc, split=split)
+        self.dataset = _load_dataset_or_raise(dataset_name, split=split, num_proc=self.num_proc)
         curr_map_fn = get_map_fn(self.tokenizer, self.prompt_key, self.response_w_key, self.response_l_key)
         self.dataset = self.dataset.map(curr_map_fn, num_proc=self.num_proc, desc="Applying chat template")
 
@@ -177,7 +229,8 @@ def get_dataloaders(
 if __name__ == "__main__":
     tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B")
 
-    dataloaders = get_dataloaders(dataset_name="asingh15/countdown_tasks_3to4-dpo", tokenizer=tokenizer, splits=['train'], batch_size=2)
+    dataloaders = get_dataloaders(dataset_name="data/countdown_tasks_3to4-dpo", tokenizer=tokenizer, splits=['train'], batch_size=2,
+                                   num_workers=0)
 
     for batch in iter(dataloaders['train']):
         input_ids_w = batch["input_ids_w"]
