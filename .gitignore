@@ -7,3 +7,4 @@ submit_to_gradescope/
 .hf_cache/
 data/
 eval_results/
+logs/
