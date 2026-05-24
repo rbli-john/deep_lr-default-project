@@ -205,6 +205,16 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _select_runner(trainer: str):
+    if trainer == "sft":
+        return run_sft
+    if trainer == "ipo":
+        return run_ipo
+    if trainer == "eval":
+        return run_eval
+    return run_rloo
+
+
 @app.local_entrypoint()
 def main(*raw_args: str) -> None:
     parser = _build_parser()
@@ -214,13 +224,12 @@ def main(*raw_args: str) -> None:
     if trainer_args[:1] == ["--"]:
         trainer_args = trainer_args[1:]
 
-    if args.trainer == "sft":
-        result = run_sft.remote(trainer_args)
-    elif args.trainer == "ipo":
-        result = run_ipo.remote(trainer_args)
-    elif args.trainer == "eval":
-        result = run_eval.remote(trainer_args)
+    runner = _select_runner(args.trainer)
+    if os.environ.get("MODAL_DETACH_FUNCTION") == "1":
+        function_call = runner.spawn(trainer_args)
+        print(f"Spawned {args.trainer} function call: {function_call.object_id}")
+        print(f"Use `modal app logs {APP_NAME} --function-call {function_call.object_id}` to follow logs.")
+        function_call.get()
     else:
-        result = run_rloo.remote(trainer_args)
-
-    print(result)
+        result = runner.remote(trainer_args)
+        print(result)

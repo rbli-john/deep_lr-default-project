@@ -20,6 +20,7 @@ export MODAL_GPU="${MODAL_GPU:-H100!}"
 export MODAL_VOLUME_NAME="${MODAL_VOLUME_NAME:-default-proj-training}"
 export MODAL_TIMEOUT_SECONDS="${MODAL_TIMEOUT_SECONDS:-86400}"
 export MODAL_STARTUP_TIMEOUT_SECONDS="${MODAL_STARTUP_TIMEOUT_SECONDS:-1800}"
+export MODAL_DETACH_FUNCTION="${MODAL_DETACH_FUNCTION:-1}"
 
 batch_size="${BATCH_SIZE:-64}"
 gradient_accumulation_steps="${GRADIENT_ACCUMULATION_STEPS:-16}"
@@ -60,7 +61,7 @@ for i in "${!lrs[@]}"; do
     wandb_name="${WANDB_NAME_PREFIX:-loss${curr_loss_type}_lr${curr_lr}_beta${curr_beta}_ep${curr_epochs}}"
 
     command=(
-        modal run --detach --quiet "$PROJECT_ROOT/modal_train.py"
+        modal run --detach "$PROJECT_ROOT/modal_train.py"
         ipo
         --model_name "$model_name"
         --dataset_name "$dataset_name"

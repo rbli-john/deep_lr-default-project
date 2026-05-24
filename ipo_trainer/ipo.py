@@ -221,7 +221,7 @@ def main():
     parser.add_argument('--beta', type=float, default=0.1)
     parser.add_argument('--average_logps', type=int, default=0)
     parser.add_argument('--loss_type', type=str, default='dpo')
-    parser.add_argument('--test_every_global_step', type=int, default=12)
+    parser.add_argument('--test_every_global_step', type=int, default=20)
     args = parser.parse_args()
 
     wandb.init(project=args.wandb_project, name=args.wandb_name)
