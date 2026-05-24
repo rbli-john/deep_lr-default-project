@@ -22,6 +22,7 @@ export MODAL_GPU="${MODAL_GPU:-H100!}"
 export MODAL_VOLUME_NAME="${MODAL_VOLUME_NAME:-default-proj-training}"
 export MODAL_TIMEOUT_SECONDS="${MODAL_TIMEOUT_SECONDS:-86400}"
 export MODAL_STARTUP_TIMEOUT_SECONDS="${MODAL_STARTUP_TIMEOUT_SECONDS:-1800}"
+export MODAL_DETACH_FUNCTION="${MODAL_DETACH_FUNCTION:-1}"
 
 read -r -a lrs <<< "${LRS:-1e-5}"
 num_lrs=${#lrs[@]}
@@ -51,15 +52,21 @@ top_p="${TOP_P:-1.0}"
 min_p="${MIN_P:-0.0}"
 
 tokenizer_name="${TOKENIZER_NAME:-Qwen/Qwen2.5-0.5B}"
-model_name="${MODEL_NAME:-your-org/your-model}"
-dataset_name="${DATASET_NAME:-your-org/your-dataset}"
+model_name="${MODEL_NAME:-asingh15/qwen-sft-countdown-defaultproj}"
+dataset_name="${DATASET_NAME:-asingh15/countdown_tasks_3to4}"
 wandb_project="${WANDB_PROJECT:-rloo_training}"
 save_dir="${SAVE_DIR:-/vol/checkpoints/rloo_checkpoints}"
+
+if [[ "$model_name" == "your-org/your-model" || "$dataset_name" == "your-org/your-dataset" ]]; then
+    echo "Error: set MODEL_NAME and DATASET_NAME before launching RLOO on Modal."
+    echo "Example: MODEL_NAME=Qwen/Qwen2.5-0.5B DATASET_NAME=asingh15/countdown_tasks_3to4 bash rloo_trainer/train_rloo_modal.sh"
+    exit 1
+fi
 
 wandb_name="${WANDB_NAME:-rloo_neb_lr${curr_lr}_bs${batch_size}_gs${group_size}_ent${entropy_coefficient}_kl${kl_divergence_coefficient}_lr${lr_schedule}_warmup${warmup_ratio}_temp${temperature}_topp${top_p}_topk${top_k}}"
 
 command=(
-    modal run "$PROJECT_ROOT/modal_train.py"
+    modal run --detach "$PROJECT_ROOT/modal_train.py"
     rloo
     --model_name "$model_name"
     --ref_model_name "$model_name"
