@@ -228,7 +228,7 @@ class RLOOUpdateWorker:
         # 4) Add entropy regularization and optional KL penalty to ref model.
         # 5) Backward pass; if `is_update_step`, clip and step optimizer/scheduler.
         # 6) Return scalar metrics used by trainer logging.
-        # assert sample_log_probs is not None 
+        assert sample_log_probs is not None 
         input_ids = torch.as_tensor(input_ids, device=device, dtype=torch.long)
         attention_mask = torch.as_tensor(attention_mask, device=device, dtype=torch.long)
         is_response_token = torch.as_tensor(is_response_token, device=device, dtype=torch.bool)
@@ -251,6 +251,7 @@ class RLOOUpdateWorker:
         response_log_probs = (token_log_probs * mask).sum(dim=1)
 
         grouped_rewards = rewards.view(-1, self.group_size)
+        rollout_accuracy = grouped_rewards.eq(1.0).float().mean()
         loo_baseline = (grouped_rewards.sum(dim=1, keepdim=True) - grouped_rewards) / (self.group_size - 1)
         advantages = (grouped_rewards - loo_baseline).reshape(big_batch_size)
 
@@ -269,7 +270,7 @@ class RLOOUpdateWorker:
         entropy_loss = -self.entropy_coefficient * entropy
 
         # KL Loss:
-        # assert self.kl_divergence_coefficient > 0
+        assert self.kl_divergence_coefficient > 0
         if self.kl_divergence_coefficient > 0:
             with torch.no_grad():
                 ref_outputs = self.ref_model(input_ids=input_ids, attention_mask=attention_mask)
@@ -291,16 +292,12 @@ class RLOOUpdateWorker:
             self.scheduler.step()
             self.optimizer.zero_grad(set_to_none=True)
 
-            # TODO: Compute Rollout Accuracy (over 16 samples) on the Train Set: The average
-            # correctness of the 16 generated samples per prompt during the RL phase. This provides a stable,
-            # low-variance estimate of how the policy’s actual task performance is evolving.
-            # Add the rollout accuracy metric to the returned dictionary.
-
         return {
             "loss": loss.detach().float().item(),
             "policy_loss": policy_loss.detach().float().item(),
             "entropy_loss": entropy_loss.detach().float().item(),
             "kl_loss": kl_loss.detach().float().item(),
+            "rollout_accuracy": rollout_accuracy.detach().float().item(),
             "importance_weight_mean": importance_weight_mean.float().item(),
             "grad_norm": grad_norm.detach().float().item(),
             "lr": self.scheduler.get_last_lr()[0],
