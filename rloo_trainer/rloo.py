@@ -237,6 +237,7 @@ class RLOOTrainer:
 
     def train(self):
         """Run online RLOO training for `num_training_steps` updates."""
+        print('Starting RLOO training...')
         last_checkpoint_dir = None
         global_step = 0
         for epoch in range(self.num_epochs):
@@ -385,6 +386,7 @@ class RLOOTrainer:
         
         ray.shutdown()
         self.wandb.finish()
+        print('Finished RLOO training.')
 
 if __name__ == "__main__":
     parser = ArgumentParser()

@@ -218,7 +218,7 @@ class RLOOUpdateWorker:
         - is_update_step: boolean indicating whether to update the policy parameters.
         - device: device to run the computation on.
         """
-        # (student): implement one RLOO policy update.
+        # DONE: (student): implement one RLOO policy update.
         # Inputs arrive flattened as [batch_size * group_size, seq_len].
         # Required pieces:
         # 1) Compute per-token log-probs on target tokens under current policy.
@@ -253,21 +253,22 @@ class RLOOUpdateWorker:
         grouped_rewards = rewards.view(-1, self.group_size)
         rollout_accuracy = grouped_rewards.eq(1.0).float().mean()
         loo_baseline = (grouped_rewards.sum(dim=1, keepdim=True) - grouped_rewards) / (self.group_size - 1)
-        advantages = (grouped_rewards - loo_baseline).reshape(big_batch_size)
+        advantages = (grouped_rewards - loo_baseline).reshape(big_batch_size).detach()
 
         # Policy Loss:
         if sample_log_probs is not None:
+            # If uses sampler.
             weights = torch.exp(response_log_probs - sample_log_probs)
+            policy_loss = -(weights * advantages).mean()
+            importance_weight_mean = weights.detach().mean()
         else:
-            weights = torch.ones_like(response_log_probs)
-        policy_loss = -(weights * advantages).detach() * response_log_probs
-        policy_loss = policy_loss.mean()
-        importance_weight_mean = weights.detach().mean()    
+            policy_loss = -(response_log_probs * advantages).mean()
+            importance_weight_mean = torch.ones((), device=device)
 
         # Eentropy Loss:
         probs = log_probs.exp()
         entropy = (-(probs * log_probs).sum(dim=-1) * mask).sum() / token_count
-        entropy_loss = -self.entropy_coefficient * entropy
+        entropy_loss = -entropy
 
         # KL Loss:
         assert self.kl_divergence_coefficient > 0
@@ -282,7 +283,7 @@ class RLOOUpdateWorker:
         else:
             kl_loss = torch.zeros((), device=device) 
 
-        loss = policy_loss + entropy_loss + kl_loss
+        loss = policy_loss + self.entropy_coefficient * entropy_loss + kl_loss
         (loss / self.gradient_accumulation_steps).backward()
 
         grad_norm = torch.zeros((), device=device)
@@ -297,6 +298,7 @@ class RLOOUpdateWorker:
             "policy_loss": policy_loss.detach().float().item(),
             "entropy_loss": entropy_loss.detach().float().item(),
             "kl_loss": kl_loss.detach().float().item(),
+            "approx_kl": approx_kl.detach().float().item() if self.kl_divergence_coefficient > 0 else 0.0,
             "rollout_accuracy": rollout_accuracy.detach().float().item(),
             "importance_weight_mean": importance_weight_mean.float().item(),
             "grad_norm": grad_norm.detach().float().item(),
