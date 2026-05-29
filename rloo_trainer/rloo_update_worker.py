@@ -278,29 +278,35 @@ class RLOOUpdateWorker:
                 ref_log_probs = F.log_softmax(ref_outputs.logits[:, :-1, :], dim=-1)
                 ref_token_log_probs = ref_log_probs.gather(-1, labels.unsqueeze(-1)).squeeze(-1)
             token_kl = token_log_probs - ref_token_log_probs
-            approx_kl = (token_kl * mask).sum() / token_count
-            kl_loss = self.kl_divergence_coefficient * approx_kl
+            kl_loss = (token_kl * mask).sum() / token_count
         else:
             kl_loss = torch.zeros((), device=device) 
 
-        loss = policy_loss + self.entropy_coefficient * entropy_loss + kl_loss
+        loss = policy_loss + self.entropy_coefficient * entropy_loss + self.kl_divergence_coefficient * kl_loss
         (loss / self.gradient_accumulation_steps).backward()
 
         grad_norm = torch.zeros((), device=device)
         if is_update_step:
-            grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.gradient_clipping)
+            if self.gradient_clipping and self.gradient_clipping > 0:
+                grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.gradient_clipping)
+            else:
+                grads = [p.grad.detach() for p in self.model.parameters() if p.grad is not None]
+                grad_norm = torch.nn.utils.get_total_norm(grads)
+            # Unscales grad norm for logging, since logging will average across microbatches.
+            grad_norm *= self.gradient_accumulation_steps  
             self.optimizer.step()
             self.scheduler.step()
             self.optimizer.zero_grad(set_to_none=True)
+        weight_norm = torch.nn.utils.get_total_norm(self.model.parameters())
 
         return {
             "loss": loss.detach().float().item(),
             "policy_loss": policy_loss.detach().float().item(),
             "entropy_loss": entropy_loss.detach().float().item(),
             "kl_loss": kl_loss.detach().float().item(),
-            "approx_kl": approx_kl.detach().float().item() if self.kl_divergence_coefficient > 0 else 0.0,
             "rollout_accuracy": rollout_accuracy.detach().float().item(),
             "importance_weight_mean": importance_weight_mean.float().item(),
             "grad_norm": grad_norm.detach().float().item(),
+            "weight_norm": weight_norm.detach().float().item(),
             "lr": self.scheduler.get_last_lr()[0],
         }
