@@ -206,6 +206,18 @@ class RLOOUpdateWorker:
         is_update_step: bool = True,
         device='cuda',
     ):
+        """
+        Update the policy using RLOO.
+
+        Args:
+        - input_ids: [batch_size * group_size, seq_len] token IDs for all responses in the batch, flattened across RLOO groups.
+        - attention_mask: [batch_size * group_size, seq_len] attention mask for all responses in the batch, flattened across RLOO groups.
+        - is_response_token: [batch_size * group_size, seq_len] boolean mask indicating which tokens are part of the response.
+        - rewards: [batch_size * group_size] reward values for each response in the batch.
+        - sample_log_probs: [batch_size * group_size] log-probs of the sampled actions under the sampling policy.
+        - is_update_step: boolean indicating whether to update the policy parameters.
+        - device: device to run the computation on.
+        """
         # (student): implement one RLOO policy update.
         # Inputs arrive flattened as [batch_size * group_size, seq_len].
         # Required pieces:
@@ -216,12 +228,14 @@ class RLOOUpdateWorker:
         # 4) Add entropy regularization and optional KL penalty to ref model.
         # 5) Backward pass; if `is_update_step`, clip and step optimizer/scheduler.
         # 6) Return scalar metrics used by trainer logging.
+        # assert sample_log_probs is not None 
         input_ids = torch.as_tensor(input_ids, device=device, dtype=torch.long)
         attention_mask = torch.as_tensor(attention_mask, device=device, dtype=torch.long)
         is_response_token = torch.as_tensor(is_response_token, device=device, dtype=torch.bool)
         rewards = torch.as_tensor(rewards, device=device, dtype=torch.float32)
 
-        batch_size = input_ids.shape[0]
+        # big_batch_size = batch_size * group_size, i.e. total number of responses in the batch (flattened across groups)
+        big_batch_size = input_ids.shape[0]
         if sample_log_probs is not None:
             sample_log_probs = torch.as_tensor(sample_log_probs, device=device, dtype=torch.float32)
 
@@ -229,6 +243,7 @@ class RLOOUpdateWorker:
         logits = outputs.logits[:, :-1, :]
         labels = input_ids[:, 1:]
         mask = (is_response_token[:, 1:] & attention_mask[:, 1:].bool())
+        # We compute entropy regularization and KL penalty at token level: https://edstem.org/us/courses/97036/discussion/7926481.
         token_count = mask.sum().clamp_min(1)
 
         log_probs = F.log_softmax(logits, dim=-1)
@@ -237,24 +252,24 @@ class RLOOUpdateWorker:
 
         grouped_rewards = rewards.view(-1, self.group_size)
         loo_baseline = (grouped_rewards.sum(dim=1, keepdim=True) - grouped_rewards) / (self.group_size - 1)
-        advantages = (grouped_rewards - loo_baseline).reshape(batch_size).detach()
+        advantages = (grouped_rewards - loo_baseline).reshape(big_batch_size)
 
+        # Policy Loss:
         if sample_log_probs is not None:
             weights = torch.exp(response_log_probs - sample_log_probs)
-            policy_loss = -(weights * advantages).mean()
-            importance_weight_mean = weights.detach().mean()
-            importance_weight_max = weights.detach().max()
         else:
-            policy_loss = -(response_log_probs * advantages).mean()
-            importance_weight_mean = torch.ones((), device=device)
-            importance_weight_max = torch.ones((), device=device)
+            weights = torch.ones_like(response_log_probs)
+        policy_loss = -(weights * advantages).detach() * response_log_probs
+        policy_loss = policy_loss.mean()
+        importance_weight_mean = weights.detach().mean()    
 
+        # Eentropy Loss:
         probs = log_probs.exp()
         entropy = (-(probs * log_probs).sum(dim=-1) * mask).sum() / token_count
         entropy_loss = -self.entropy_coefficient * entropy
 
-        kl_loss = torch.zeros((), device=device)
-        approx_kl = torch.zeros((), device=device)
+        # KL Loss:
+        # assert self.kl_divergence_coefficient > 0
         if self.kl_divergence_coefficient > 0:
             with torch.no_grad():
                 ref_outputs = self.ref_model(input_ids=input_ids, attention_mask=attention_mask)
@@ -263,6 +278,8 @@ class RLOOUpdateWorker:
             token_kl = token_log_probs - ref_token_log_probs
             approx_kl = (token_kl * mask).sum() / token_count
             kl_loss = self.kl_divergence_coefficient * approx_kl
+        else:
+            kl_loss = torch.zeros((), device=device) 
 
         loss = policy_loss + entropy_loss + kl_loss
         (loss / self.gradient_accumulation_steps).backward()
@@ -274,20 +291,17 @@ class RLOOUpdateWorker:
             self.scheduler.step()
             self.optimizer.zero_grad(set_to_none=True)
 
+            # TODO: Compute Rollout Accuracy (over 16 samples) on the Train Set: The average
+            # correctness of the 16 generated samples per prompt during the RL phase. This provides a stable,
+            # low-variance estimate of how the policy’s actual task performance is evolving.
+            # Add the rollout accuracy metric to the returned dictionary.
+
         return {
             "loss": loss.detach().float().item(),
             "policy_loss": policy_loss.detach().float().item(),
             "entropy_loss": entropy_loss.detach().float().item(),
-            "entropy": entropy.detach().float().item(),
             "kl_loss": kl_loss.detach().float().item(),
-            "approx_kl": approx_kl.detach().float().item(),
-            "reward_mean": rewards.mean().detach().float().item(),
-            "reward_std": rewards.std(unbiased=False).detach().float().item(),
-            "advantage_mean": advantages.mean().detach().float().item(),
-            "advantage_std": advantages.std(unbiased=False).detach().float().item(),
-            "response_log_prob_mean": response_log_probs.detach().mean().float().item(),
             "importance_weight_mean": importance_weight_mean.float().item(),
-            "importance_weight_max": importance_weight_max.float().item(),
             "grad_norm": grad_norm.detach().float().item(),
             "lr": self.scheduler.get_last_lr()[0],
         }
