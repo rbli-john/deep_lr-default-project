@@ -93,6 +93,7 @@ class RLOOUpdateWorker:
         self.tokenizer = AutoTokenizer.from_pretrained(self.tokenizer_path)
         self.model = AutoModelForCausalLM.from_pretrained(
             self.model_path,
+            # torch_dtype=torch.float32,
             torch_dtype=torch.bfloat16,
         ).to(device="cuda")
         self.model.gradient_checkpointing_enable()
@@ -180,7 +181,10 @@ class RLOOUpdateWorker:
                 all_metrics.append(curr_update_metrics)
             update_metrics = {}
             for metric_name in all_metrics[0].keys():
-                update_metrics[metric_name] = np.mean([metric[metric_name] for metric in all_metrics]).item()
+                if metric_name in {"weight_max_abs_delta", "weight_mse_delta", "grad_norm", "weight_norm"}:
+                    update_metrics[metric_name] = all_metrics[-1][metric_name]
+                else:
+                    update_metrics[metric_name] = np.mean([metric[metric_name] for metric in all_metrics]).item()
         else:
             update_metrics = self.update(
                 input_ids,
@@ -286,18 +290,31 @@ class RLOOUpdateWorker:
         (loss / self.gradient_accumulation_steps).backward()
 
         grad_norm = torch.zeros((), device=device)
+        weight_norm = torch.zeros((), device=device)
+        weight_max_abs_delta = torch.zeros((), device=device)
+        weight_mse_delta = torch.zeros((), device=device)
         if is_update_step:
             if self.gradient_clipping and self.gradient_clipping > 0:
                 grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.gradient_clipping)
             else:
                 grads = [p.grad.detach() for p in self.model.parameters() if p.grad is not None]
                 grad_norm = torch.nn.utils.get_total_norm(grads)
-            # Unscales grad norm for logging, since logging will average across microbatches.
-            grad_norm *= self.gradient_accumulation_steps  
+            weight_norm = torch.nn.utils.get_total_norm(self.model.parameters())
+            params_before_step = [p.detach().cpu().clone() for p in self.model.parameters()]
             self.optimizer.step()
             self.scheduler.step()
+            max_abs_delta = torch.zeros((), device=device)
+            squared_delta_sum = torch.zeros((), device=device)
+            delta_count = 0
+            with torch.no_grad():
+                for param, param_before in zip(self.model.parameters(), params_before_step):
+                    param_delta = param.detach() - param_before.to(device=param.device, dtype=param.dtype)
+                    max_abs_delta = torch.maximum(max_abs_delta, param_delta.abs().max())
+                    squared_delta_sum += param_delta.float().square().sum()
+                    delta_count += param_delta.numel()
+            weight_max_abs_delta = max_abs_delta
+            weight_mse_delta = squared_delta_sum / max(delta_count, 1)
             self.optimizer.zero_grad(set_to_none=True)
-        weight_norm = torch.nn.utils.get_total_norm(self.model.parameters())
 
         return {
             "loss": loss.detach().float().item(),
@@ -308,5 +325,7 @@ class RLOOUpdateWorker:
             "importance_weight_mean": importance_weight_mean.float().item(),
             "grad_norm": grad_norm.detach().float().item(),
             "weight_norm": weight_norm.detach().float().item(),
+            "weight_max_abs_delta": weight_max_abs_delta.detach().float().item(),
+            "weight_mse_delta": weight_mse_delta.detach().float().item(),
             "lr": self.scheduler.get_last_lr()[0],
         }
