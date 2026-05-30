@@ -93,7 +93,6 @@ class RLOOUpdateWorker:
         self.tokenizer = AutoTokenizer.from_pretrained(self.tokenizer_path)
         self.model = AutoModelForCausalLM.from_pretrained(
             self.model_path,
-            # torch_dtype=torch.float32,
             torch_dtype=torch.bfloat16,
         ).to(device="cuda")
         self.model.gradient_checkpointing_enable()
