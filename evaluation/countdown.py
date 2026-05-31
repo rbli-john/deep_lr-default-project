@@ -69,6 +69,7 @@ def compute_score(solution_str, ground_truth, method='strict', format_score=0.1,
     target = ground_truth['target']
     numbers = ground_truth['numbers']
     
+    # Extracts the ... in the last `<answer>...</answer>` pattern in solution_str.
     equation = extract_solution(solution_str=solution_str)
     # Sparse debug logging helps inspect occasional failures without flooding logs.
     do_print = random.randint(1, 64) == 1
