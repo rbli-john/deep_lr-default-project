@@ -5,8 +5,9 @@ from datasets import load_dataset
 
 if __name__ == "__main__":
     original_dataset_name = 'asingh15/countdown_tasks_3to4'
-    cot_prompt_file = 'data/customized/picked_CoT_prompt_10.txt'
-    out_dataset_name = 'lirongbin/updated_countdown_tasks_3to4_with_CoT'
+    cot_prompt_file = 'data/customized/picked_CoT_prompt_2.txt'
+    out_dataset_name = 'lirongbin/updated_countdown_tasks_3to4_with_CoT_example2'
+
     # DONE: implement the following:
     # Read the huggingface dataset (just test split) of name specified by variable `original_dataset_name` using hugingface libraries. Say the read dataset is original_dataset.
     # Read the CoT prompt from the text file specified by variable `cot_prompt_file`. Say the read CoT prompt is cot_prompt_str.

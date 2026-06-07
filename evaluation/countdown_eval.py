@@ -20,7 +20,7 @@ def load_checkpoint(model_path, max_model_len=2048, gpu_memory_utilization=0.9, 
 def parse_args():
     """Parse command line arguments for evaluation run."""
     parser = argparse.ArgumentParser()
-    parser.add_argument('--max_model_len', type=int, default=2048)
+    parser.add_argument('--max_model_len', type=int, default=20000)
     parser.add_argument('--gpu_memory_utilization', type=float, default=0.9)
     parser.add_argument('--max_num_batched_tokens', type=int, default=4096)
     parser.add_argument('--enable_chunked_prefill', type=bool, default=True)
